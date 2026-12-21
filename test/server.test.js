@@ -152,3 +152,37 @@ test('SMS forwarder: device token required, wrong sender ignored, payment matche
   const dup = await call('x', '/api/sms', { method: 'POST', body: { from: '127', text }, headers: { 'X-Device-Token': 'dev-token' } });
   assert.equal(dup.data.duplicate, true);
 });
+
+test('product editor API: owner only, prices in birr, cashiers notified live', async (t) => {
+  const { app, base, call } = await start();
+  t.after(() => app.close());
+  assert.equal((await call('cashier', '/api/products', { method: 'POST', body: { name_en: 'X', price: '10' } })).status, 403);
+  assert.equal((await call('cashier', '/api/products/all')).status, 403);
+
+  // a cashier phone listening for live updates
+  const login = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: '2222' }) });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const ctrl = new AbortController();
+  const stream = await fetch(base + '/api/stream', { headers: { Cookie: cookie }, signal: ctrl.signal });
+  const reader = stream.body.getReader();
+  t.after(() => ctrl.abort());
+  const seen = (async () => {
+    let buf = '';
+    for (;;) { const { value, done } = await reader.read(); if (done) return false; buf += new TextDecoder().decode(value); if (buf.includes('products_changed')) return true; }
+  })();
+
+  const added = await call('owner', '/api/products', { method: 'POST', body: { name_en: 'Sambusa', name_am: 'ሳምቡሳ', price: '12.50' } });
+  assert.equal(added.status, 201);
+  assert.equal(added.data.product.price, 1250);
+  assert.equal(await seen, true);
+  assert.ok((await call('cashier', '/api/products')).data.products.find((p) => p.name_en === 'Sambusa'));
+
+  assert.equal((await call('owner', '/api/products', { method: 'POST', body: { name_en: 'Y', price: 'abc' } })).status, 400);
+  const id = added.data.product.id;
+  const hidden = await call('owner', `/api/products/${id}`, { method: 'POST', body: { name_en: 'Sambusa', name_am: 'ሳምቡሳ', price: '12.50', active: false } });
+  assert.equal(hidden.data.product.active, false);
+  assert.ok(!(await call('cashier', '/api/products')).data.products.find((p) => p.id === id));
+  const all = (await call('owner', '/api/products/all')).data.products.map((p) => p.id);
+  const reordered = await call('owner', '/api/products/order', { method: 'POST', body: { ids: [...all].reverse() } });
+  assert.deepEqual(reordered.data.products.map((p) => p.id), [...all].reverse());
+});

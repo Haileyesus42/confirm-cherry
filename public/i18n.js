@@ -22,6 +22,11 @@ export const TEXT = {
     save: 'Save', counted: 'Counted', diff: 'Difference', topItems: 'Top items', sold: 'sold', byCashier: 'By cashier',
     ordersWord: 'orders', cancelledWord: 'cancelled', recent: 'Recent orders', report: 'Daily report', sendTelegram: 'Send to Telegram',
     sent: 'Sent', telegramOff: 'Telegram is not set up yet (see README).', day: 'Day', smsTrust: 'from SMS',
+    tabToday: 'Today', tabProducts: 'Products', addProduct: 'Add product', editProduct: 'Edit product',
+    productsHint: 'Changes show on cashier phones right away. Past sales keep the price they were sold at.',
+    noProducts: 'No products yet.', hiddenLabel: 'hidden', moveUp: 'Move up', moveDown: 'Move down', edit: 'Edit', hide: 'Hide', show: 'Show',
+    nameEn: 'Name (English)', nameAm: 'Name (Amharic)', priceBirr: 'Price (birr)',
+    priceHistoryNote: 'A new price applies to new orders only.', saved: 'Saved', productsUpdated: 'Products updated',
     issue: {
       cancelled: (i) => `Cancelled order #${i.orderNo} · ${i.amt}`,
       unpaid: (i) => `Unpaid order #${i.orderNo} · ${i.amt}`,
@@ -57,6 +62,11 @@ export const TEXT = {
     save: 'አስቀምጥ', counted: 'የተቆጠረ', diff: 'ልዩነት', topItems: 'በብዛት የተሸጡ', sold: 'ተሸጧል', byCashier: 'በገንዘብ ተቀባይ',
     ordersWord: 'ትዕዛዞች', cancelledWord: 'የተሰረዘ', recent: 'የቅርብ ትዕዛዞች', report: 'የዕለቱ ሪፖርት', sendTelegram: 'ወደ ቴሌግራም ላክ',
     sent: 'ተልኳል', telegramOff: 'ቴሌግራም ገና አልተዘጋጀም (README ይመልከቱ)።', day: 'ቀን', smsTrust: 'ከኤስኤምኤስ',
+    tabToday: 'ዛሬ', tabProducts: 'ዕቃዎች', addProduct: 'ዕቃ ጨምር', editProduct: 'ዕቃ አስተካክል',
+    productsHint: 'ለውጦች ወዲያውኑ በገንዘብ ተቀባዮች ስልክ ላይ ይታያሉ። ያለፉ ሽያጮች በተሸጡበት ዋጋ ይቆያሉ።',
+    noProducts: 'ገና ዕቃ የለም።', hiddenLabel: 'ተደብቋል', moveUp: 'ወደ ላይ', moveDown: 'ወደ ታች', edit: 'አስተካክል', hide: 'ደብቅ', show: 'አሳይ',
+    nameEn: 'ስም (እንግሊዝኛ)', nameAm: 'ስም (አማርኛ)', priceBirr: 'ዋጋ (ብር)',
+    priceHistoryNote: 'አዲሱ ዋጋ ለአዲስ ትዕዛዞች ብቻ ይሠራል።', saved: 'ተቀምጧል', productsUpdated: 'ዕቃዎች ተዘምነዋል',
     issue: {
       cancelled: (i) => `የተሰረዘ ትዕዛዝ #${i.orderNo} · ${i.amt}`,
       unpaid: (i) => `ያልተከፈለ ትዕዛዝ #${i.orderNo} · ${i.amt}`,

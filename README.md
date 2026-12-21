@@ -3,6 +3,7 @@
 Verified payments for kiosks, bakeries and small shops in Ethiopia. The cashier taps items, the customer pays, and the cashier's phone says **"Paid, 35 birr"** only when the payment is confirmed by the payment provider. Screenshots stop working as proof, and the daily audit happens automatically.
 
 - **Cashier screen** (`/cashier`): product buttons, QR code for each order, a live "Paid · Verified" screen with a chime, one-tap cash, cancel with a required reason, and "pay first, add items after".
+- **Products** (owner screen → Products tab): add items, change English/Amharic names and prices, reorder, hide or show. Cashier phones update instantly; past sales keep the price they were sold at, and every change is in the audit log.
 - **Owner screen** (`/owner`): today's money (verified digital vs. cash), a list of things that need attention, cash count at closing, top items, sales by cashier, and a daily report you can send to Telegram.
 - **Amharic and English**, switchable on every screen (Amharic is the default).
 - **Tamper-proof records**: the database itself refuses to delete or rewrite orders, payments and the audit log.
@@ -85,7 +86,6 @@ Create a bot with @BotFather, put the token in `TELEGRAM_BOT_TOKEN`, the owner's
 - Replace the sample SMS patterns with real Telebirr messages.
 - Have a native speaker review the Amharic text in `public/i18n.js`.
 - Run behind https (for example a reverse proxy), set `COOKIE_SECURE=1`, and back up `data/kiosk.db`.
-- Products are seeded from `DEFAULT_PRODUCTS` in `src/ledger.js`; there is no product editor yet.
 - Get legal advice on your setup. Taking payments for your own shop is different from holding money for others.
 
 ## Development

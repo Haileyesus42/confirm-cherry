@@ -30,7 +30,16 @@ async function refresh() {
   render();
 }
 
+async function reloadProducts() {
+  S.products = (await api('/api/products')).products;
+  // Drop cart lines for items the owner just hid
+  for (const id of [...S.cart.keys()]) if (!S.products.find((p) => p.id === id)) S.cart.delete(id);
+  toast(t().productsUpdated);
+  render();
+}
+
 function onLive(e) {
+  if (e.type === 'products_changed') { reloadProducts().catch(() => {}); return; }
   if (S.stage === 'waiting' && S.order && e.orderId === S.order.id && e.type === 'order_paid') {
     api(`/api/orders/${S.order.id}`).then((r) => showResult(r.order));
     return;

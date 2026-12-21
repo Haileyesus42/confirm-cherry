@@ -23,7 +23,7 @@ test('prices come from the database, not the client', () => {
   assert.equal(o.total, 3500);
   assert.equal(o.status, 'awaiting');
   assert.equal(o.no, 1);
-  assert.throws(() => ledger.createOrder({ cashier: meron, items: [{ productId: 999, qty: 1 }], method: 'cash' }), /Unknown product/);
+  assert.throws(() => ledger.createOrder({ cashier: meron, items: [{ productId: 999, qty: 1 }], method: 'cash' }), /not sold any more/);
   assert.throws(() => ledger.createOrder({ cashier: meron, items: [], method: 'cash' }), /at least one/);
 });
 
@@ -137,4 +137,36 @@ test('day boundaries follow Addis Ababa time (UTC+3)', () => {
   const { ledger, meron } = setup('2026-12-21T21:30:00Z'); // 00:30 on the 22nd in Addis
   const o = ledger.createOrder({ cashier: meron, items: [{ productId: BREAD, qty: 1 }], method: 'cash' });
   assert.equal(o.day, '2026-12-22');
+});
+
+test('product editor: add, edit, hide, reorder; past orders keep their price', () => {
+  const { ledger, meron, owner } = setup();
+  const sold = ledger.createOrder({ cashier: meron, items: [{ productId: BREAD, qty: 2 }], method: 'cash' });
+
+  const sambusa = ledger.saveProduct(owner, { name_en: '  Sambusa ', name_am: 'ሳምቡሳ', price: 1200 });
+  assert.equal(sambusa.name_en, 'Sambusa');
+  assert.equal(ledger.products().at(-1).id, sambusa.id, 'new products go to the end');
+  assert.equal(ledger.saveProduct(owner, { name_en: 'Juice', price: 3500 }).name_am, 'Juice', 'Amharic name defaults to English');
+
+  ledger.saveProduct(owner, { id: BREAD, name_en: 'Bread', name_am: 'ዳቦ', price: 1500 });
+  assert.equal(ledger.getOrder(sold.id).total, 2000, 'old order unchanged');
+  assert.equal(ledger.getOrder(sold.id).items[0].unit_price, 1000);
+  assert.equal(ledger.createOrder({ cashier: meron, items: [{ productId: BREAD, qty: 1 }], method: 'cash' }).total, 1500);
+
+  ledger.saveProduct(owner, { id: TEA, name_en: 'Tea', name_am: 'ሻይ', price: 1500, active: false });
+  assert.ok(!ledger.products().find((p) => p.id === TEA), 'hidden from cashier');
+  assert.ok(ledger.allProducts().find((p) => p.id === TEA && p.active === false), 'still listed for owner');
+  assert.throws(() => ledger.createOrder({ cashier: meron, items: [{ productId: TEA, qty: 1 }], method: 'cash' }), /not sold any more/);
+
+  assert.throws(() => ledger.saveProduct(owner, { name_en: 'bread', price: 100 }), /already exists/);
+  assert.throws(() => ledger.saveProduct(owner, { name_en: '', price: 100 }), /Name is required/);
+  assert.throws(() => ledger.saveProduct(owner, { name_en: 'X', price: 0 }), /Price/);
+  assert.throws(() => ledger.saveProduct(owner, { id: 999, name_en: 'X', price: 100 }), /not found/);
+
+  const ids = ledger.allProducts().map((p) => p.id).reverse();
+  assert.deepEqual(ledger.reorderProducts(owner, ids).map((p) => p.id), ids);
+  assert.throws(() => ledger.reorderProducts(owner, ids.slice(1)), /every product/);
+
+  const types = ledger.db.prepare("SELECT type FROM events WHERE type LIKE 'product%'").all().map((r) => r.type);
+  assert.deepEqual(types, ['product_added', 'product_added', 'product_changed', 'product_changed', 'products_reordered']);
 });

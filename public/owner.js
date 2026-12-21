@@ -2,7 +2,7 @@ import { t, getLang, setLang } from './i18n.js';
 import { h, api, money, birr, session, live, toast, itemsText, statusText, langButton, hhmm, addisToday } from './common.js';
 
 const root = document.getElementById('app');
-const S = { me: null, day: addisToday(), summary: null, recent: [], report: '', telegram: false, connected: false, timer: null };
+const S = { me: null, day: addisToday(), summary: null, recent: [], report: '', telegram: false, connected: false, timer: null, tab: 'today', products: [] };
 
 setLang(getLang());
 start();
@@ -24,8 +24,8 @@ function scheduleRefresh() {
 
 async function refresh() {
   try {
-    const [s, r] = await Promise.all([api(`/api/summary?day=${S.day}`), api(`/api/report?day=${S.day}&lang=${getLang()}`)]);
-    S.summary = s.summary; S.recent = s.recent; S.report = r.text; S.telegram = r.telegram;
+    const [s, r, p] = await Promise.all([api(`/api/summary?day=${S.day}`), api(`/api/report?day=${S.day}&lang=${getLang()}`), api('/api/products/all')]);
+    S.summary = s.summary; S.recent = s.recent; S.report = r.text; S.telegram = r.telegram; S.products = p.products;
   } catch (e) { toast(e.message); }
   render();
 }
@@ -93,8 +93,83 @@ function render() {
       try { await api('/api/report/send', { method: 'POST', body: { day: S.day, lang: getLang() } }); toast(T.sent); } catch (e) { toast(e.message, 5000); }
     } }, T.sendTelegram) : h('div', { class: 'muted small' }, T.telegramOff));
 
-  root.replaceChildren(h('div', { class: 'wrap wide' }, header, hero, issues, cash, top, cashiers, recent, report,
+  const tabs = h('div', { class: 'tabs', role: 'tablist' },
+    ...[['today', T.tabToday], ['products', T.tabProducts]].map(([id, label]) => h('button', {
+      type: 'button', role: 'tab', 'aria-selected': S.tab === id ? 'true' : 'false', class: S.tab === id ? 'tab on' : 'tab',
+      onclick: () => { S.tab = id; render(); },
+    }, label)));
+  const body = S.tab === 'products' ? productsView() : [hero, issues, cash, top, cashiers, recent, report];
+  root.replaceChildren(h('div', { class: 'wrap wide' }, header, tabs, ...body,
     h('button', { class: 'link', type: 'button', onclick: async () => { await api('/api/logout', { method: 'POST', body: {} }); location.reload(); } }, T.logout)));
+}
+
+// ---------- products ----------
+function productsView() {
+  const T = t();
+  const list = S.products;
+  const move = async (i, dir) => {
+    const ids = list.map((p) => p.id);
+    const j = i + dir;
+    if (j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    try { S.products = (await api('/api/products/order', { method: 'POST', body: { ids } })).products; render(); } catch (e) { toast(e.message); }
+  };
+  const toggle = async (p) => {
+    try {
+      await api(`/api/products/${p.id}`, { method: 'POST', body: { name_en: p.name_en, name_am: p.name_am, price: birr(p.price).replace(/,/g, ''), active: !p.active } });
+      await refresh();
+    } catch (e) { toast(e.message); }
+  };
+  const iconBtn = (label, text, onclick, disabled) => h('button', { class: 'btn small icon', type: 'button', 'aria-label': label, title: label, disabled, onclick }, text);
+  return [
+    h('section', { class: 'card' },
+      h('div', { class: 'row' }, h('h2', {}, T.tabProducts), h('button', { class: 'btn small primary', type: 'button', onclick: () => productDialog(null) }, `+ ${T.addProduct}`)),
+      h('div', { class: 'muted small' }, T.productsHint),
+      list.length === 0 ? h('div', { class: 'muted' }, T.noProducts) : null,
+      ...list.map((p, i) => h('div', { class: p.active ? 'prod-row sep' : 'prod-row sep off' },
+        h('div', { class: 'body' },
+          h('span', { class: 't' }, getLang() === 'am' ? p.name_am : p.name_en),
+          h('span', { class: 'muted small' }, `${getLang() === 'am' ? p.name_en : p.name_am} · ${money(p.price)}${p.active ? '' : ' · ' + T.hiddenLabel}`)),
+        h('div', { class: 'prod-actions' },
+          iconBtn(`${T.moveUp}: ${p.name_en}`, '↑', () => move(i, -1), i === 0),
+          iconBtn(`${T.moveDown}: ${p.name_en}`, '↓', () => move(i, 1), i === list.length - 1),
+          h('button', { class: 'btn small', type: 'button', onclick: () => productDialog(p) }, T.edit),
+          h('button', { class: 'btn small', type: 'button', onclick: () => toggle(p) }, p.active ? T.hide : T.show))))),
+  ];
+}
+
+function productDialog(p) {
+  const T = t();
+  const field = (label, attrs) => {
+    const input = h('input', { type: 'text', ...attrs });
+    return { input, el: h('label', { class: 'form-field' }, h('span', {}, label), input) };
+  };
+  const en = field(T.nameEn, { maxlength: '40', value: p?.name_en || '', required: true, autocomplete: 'off' });
+  const am = field(T.nameAm, { maxlength: '40', value: p?.name_am || '', lang: 'am', autocomplete: 'off' });
+  const price = field(T.priceBirr, { inputmode: 'decimal', value: p ? birr(p.price).replace(/,/g, '') : '', required: true, pattern: '[0-9]+([.][0-9]{1,2})?', autocomplete: 'off' });
+  const err = h('div', { class: 'err', role: 'alert' });
+  const dlg = h('dialog', { 'aria-label': p ? T.editProduct : T.addProduct },
+    h('form', { onsubmit: async (ev) => {
+      ev.preventDefault();
+      const body = { name_en: en.input.value, name_am: am.input.value, price: price.input.value.trim() };
+      try {
+        await api(p ? `/api/products/${p.id}` : '/api/products', { method: 'POST', body: p ? { ...body, active: p.active } : body });
+        dlg.close();
+        await refresh();
+        toast(T.saved);
+      } catch (e) { err.textContent = e.message; }
+    } },
+      h('h2', { style: 'margin:0 0 6px;font-size:18px' }, p ? T.editProduct : T.addProduct),
+      en.el, am.el, price.el,
+      p ? h('div', { class: 'muted small', style: 'margin-bottom:10px' }, T.priceHistoryNote) : null,
+      err,
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'btn grow', onclick: () => dlg.close() }, T.back),
+        h('button', { type: 'submit', class: 'btn grow primary' }, T.save))));
+  document.body.append(dlg);
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.showModal();
+  en.input.focus();
 }
 
 function issueRow(i) {

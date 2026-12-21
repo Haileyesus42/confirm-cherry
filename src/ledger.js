@@ -102,6 +102,62 @@ export class Ledger extends EventEmitter {
     return this.q('SELECT id, name_en, name_am, price FROM products WHERE active = 1 ORDER BY sort, id').all().map(plain);
   }
 
+  allProducts() {
+    return this.q('SELECT id, name_en, name_am, price, active, sort FROM products ORDER BY sort, id').all()
+      .map((p) => ({ ...plain(p), active: !!p.active }));
+  }
+
+  // Create (no id) or update a product. Past orders keep their own copy of name and price,
+  // so editing never changes history. Every change is written to the audit log.
+  saveProduct(staff, input) {
+    const name_en = String(input.name_en ?? '').trim().replace(/\s+/g, ' ');
+    const name_am = String(input.name_am ?? '').trim().replace(/\s+/g, ' ') || name_en;
+    const price = input.price;
+    if (!name_en || name_en.length > 40 || name_am.length > 40) throw new HttpError(400, 'bad_name', 'Name is required (up to 40 characters)');
+    if (!Number.isInteger(price) || price < 1 || price > 100000000) throw new HttpError(400, 'bad_price', 'Price must be between 0.01 and 1,000,000 birr');
+    const id = input.id === undefined || input.id === null ? null : Number(input.id);
+    const clash = this.q('SELECT id FROM products WHERE active = 1 AND lower(name_en) = lower(?) AND id IS NOT ?').get(name_en, id);
+    if (clash) throw new HttpError(409, 'duplicate_name', `"${name_en}" already exists`);
+
+    if (id === null) {
+      const sort = this.q('SELECT COALESCE(MAX(sort), -1) + 1 AS s FROM products').get().s;
+      const newId = this.addProduct({ name_en, name_am, price, sort });
+      this.log('product_added', { actor: staff.name, data: { id: newId, name_en, name_am, price } });
+      this.notify('products_changed', {});
+      return this.allProducts().find((p) => p.id === newId);
+    }
+    const before = this.q('SELECT * FROM products WHERE id = ?').get(id);
+    if (!before) throw new HttpError(404, 'not_found', 'Product not found');
+    const active = input.active === undefined ? !!before.active : !!input.active;
+    this.q('UPDATE products SET name_en = ?, name_am = ?, price = ?, active = ? WHERE id = ?').run(name_en, name_am, price, active ? 1 : 0, id);
+    const changes = {};
+    if (before.name_en !== name_en) changes.name_en = [before.name_en, name_en];
+    if (before.name_am !== name_am) changes.name_am = [before.name_am, name_am];
+    if (before.price !== price) changes.price = [before.price, price];
+    if (!!before.active !== active) changes.active = [!!before.active, active];
+    if (Object.keys(changes).length) {
+      this.log('product_changed', { actor: staff.name, data: { id, changes } });
+      this.notify('products_changed', {});
+    }
+    return this.allProducts().find((p) => p.id === id);
+  }
+
+  // ids: every product id in the new order (hidden ones included).
+  reorderProducts(staff, ids) {
+    const all = this.allProducts().map((p) => p.id);
+    const list = Array.isArray(ids) ? ids.map(Number) : [];
+    if (list.length !== all.length || new Set(list).size !== list.length || !list.every((id) => all.includes(id))) {
+      throw new HttpError(400, 'bad_order', 'Send every product id exactly once');
+    }
+    tx(this.db, () => {
+      const upd = this.q('UPDATE products SET sort = ? WHERE id = ?');
+      list.forEach((id, i) => upd.run(i, id));
+      this.log('products_reordered', { actor: staff.name, data: { ids: list } });
+    });
+    this.notify('products_changed', {});
+    return this.allProducts();
+  }
+
   // Prices always come from the database, never from the client.
   priceItems(items) {
     if (!Array.isArray(items) || items.length === 0) throw new HttpError(400, 'no_items', 'Add at least one item');
@@ -115,7 +171,7 @@ export class Ledger extends EventEmitter {
     const lines = [];
     for (const [id, qty] of merged) {
       const p = this.q('SELECT * FROM products WHERE id = ? AND active = 1').get(id);
-      if (!p) throw new HttpError(400, 'unknown_product', `Unknown product ${id}`);
+      if (!p) throw new HttpError(400, 'unknown_product', 'An item in this order is not sold any more. Remove it and try again.');
       lines.push({ product_id: p.id, name_en: p.name_en, name_am: p.name_am, unit_price: p.price, qty });
     }
     const total = lines.reduce((s, l) => s + l.unit_price * l.qty, 0);

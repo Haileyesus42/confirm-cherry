@@ -94,6 +94,24 @@ export function createApp(cfg, { fetchImpl = globalThis.fetch, logger = console,
     json(res, 200, { order: ledger.tagPayment(params.id, staff, items) });
   }, { auth: 'any' });
 
+  // ---------- owner: products ----------
+  const productBody = (b) => {
+    const price = parseBirr(b.price);
+    if (price === null) throw new HttpError(400, 'bad_price', 'Enter a price like 15 or 15.50');
+    return { name_en: b.name_en, name_am: b.name_am, price, active: b.active };
+  };
+  route('GET', '/api/products/all', (req, res) => json(res, 200, { products: ledger.allProducts() }), { auth: 'owner' });
+  route('POST', '/api/products', async (req, res, { staff }) => {
+    json(res, 201, { product: ledger.saveProduct(staff, productBody(await readJson(req))) });
+  }, { auth: 'owner' });
+  route('POST', '/api/products/order', async (req, res, { staff }) => {
+    const { ids } = await readJson(req);
+    json(res, 200, { products: ledger.reorderProducts(staff, ids) });
+  }, { auth: 'owner' });
+  route('POST', '/api/products/:id', async (req, res, { staff, params }) => {
+    json(res, 200, { product: ledger.saveProduct(staff, { ...productBody(await readJson(req)), id: params.id }) });
+  }, { auth: 'owner' });
+
   // ---------- owner ----------
   route('GET', '/api/summary', (req, res, { url }) => json(res, 200, { summary: ledger.summary(dayParam(url)), recent: ledger.recentOrders(dayParam(url), 15) }), { auth: 'owner' });
   route('GET', '/api/report', (req, res, { url }) => json(res, 200, { text: ledger.reportText(dayParam(url), url.searchParams.get('lang') === 'am' ? 'am' : 'en'), telegram: !!(cfg.telegram.botToken && cfg.telegram.chatId) }), { auth: 'owner' });

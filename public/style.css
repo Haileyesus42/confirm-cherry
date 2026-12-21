@@ -105,6 +105,17 @@ input { font: inherit; }
 .pin .keys button { height: 64px; border-radius: 16px; border: 1px solid var(--line); background: #fff; font-size: 24px; font-weight: 600; }
 .err { color: var(--red); font-size: 14px; min-height: 20px; text-align: center; }
 
+.tabs { display: flex; gap: 6px; background: #E7EAE4; padding: 4px; border-radius: 12px; }
+.tab { flex: 1; min-height: 40px; border: 0; border-radius: 9px; background: none; font-size: 15px; font-weight: 600; color: var(--muted); }
+.tab.on { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.prod-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.prod-row .body { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.prod-row .t { font-size: 15px; font-weight: 600; }
+.prod-row.off .t { color: var(--muted); text-decoration: line-through; }
+.prod-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.btn.icon { width: 40px; padding: 0; font-size: 18px; }
+.form-field { display: flex; flex-direction: column; gap: 2px; font-weight: 600; font-size: 14px; }
+.form-field input { margin: 4px 0 12px; }
 .toast { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 12px 18px; border-radius: 12px; font-size: 15px; max-width: 90vw; z-index: 10; }
 .lang { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 600; min-height: 36px; }
 dialog { border: 0; border-radius: 16px; padding: 20px; max-width: 360px; width: 90vw; }
