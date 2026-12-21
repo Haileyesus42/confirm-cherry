@@ -101,3 +101,14 @@ test('SMS sender allow-list', () => {
   assert.equal(senderAllowed('1270', ['127']), false);
   assert.equal(senderAllowed('telebirr', ['127', 'telebirr']), true);
 });
+
+test('Chapa key check reports a rejected key (real API response shape)', async () => {
+  const cfg = readConfig({ GATEWAY: 'chapa', CHAPA_SECRET_KEY: 'CHASECK_TEST-bad' });
+  // Response body exactly as Chapa's live API returned it for an invalid key
+  const body = { message: "Invalid API Key or the business can't accept payments at the moment. Please verify your API key and ensure the account is active and able to process payments.", status: 'failed', data: null };
+  const g = new ChapaGateway(cfg, { fetchImpl: async (url) => { assert.equal(url, 'https://api.chapa.co/v1/banks'); return new Response(JSON.stringify(body), { status: 401 }); } });
+  const r = await g.checkKey();
+  assert.deepEqual([r.ok, r.status], [false, 401]);
+  assert.match(r.message, /Invalid API Key/);
+  await assert.rejects(new ChapaGateway(cfg, { fetchImpl: async () => new Response(JSON.stringify(body), { status: 401 }) }).initialize({ txRef: 'x', amount: 100, orderNo: '#1' }), /Invalid API Key/);
+});

@@ -366,7 +366,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`  Cashier: http://localhost:${port}/cashier`);
     console.log(`  Owner:   http://localhost:${port}/owner`);
     for (const s of created) console.log(`  Created ${s.role} "${s.name}" with PIN ${s.pin}${s.generated ? '  <- write this down' : ''}`);
-    if (cfg.gateway === 'chapa') console.log(`  Set your Chapa webhook URL to ${cfg.publicUrl}/webhooks/chapa`);
+    if (cfg.gateway === 'chapa') {
+      console.log(`  Set your Chapa webhook URL to ${cfg.publicUrl}/webhooks/chapa`);
+      console.log(`  Chapa mode: ${cfg.chapa.secretKey.startsWith('CHASECK_TEST') ? 'TEST (no real money)' : 'LIVE (real money)'}`);
+      app.gateway.checkKey().then((r) => {
+        if (r.ok) console.log('  Chapa key accepted.');
+        else console.error(`\n  !! Chapa rejected the key (HTTP ${r.status}): ${r.message}\n  !! Payments will NOT be confirmed until this is fixed.\n`);
+      }).catch((err) => console.error(`\n  !! Could not reach Chapa: ${err.message}\n`));
+    }
   });
   const stop = () => app.close().then(() => process.exit(0));
   process.on('SIGINT', stop);

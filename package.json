@@ -10,7 +10,8 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
     "demo": "node --disable-warning=ExperimentalWarning src/server.js --demo",
-    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\""
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\"",
+    "chapa-check": "node --disable-warning=ExperimentalWarning scripts/chapa-check.js"
   },
   "dependencies": {
     "qrcode-generator": "^1.4.4"

@@ -45,6 +45,14 @@ export class ChapaGateway {
     return { checkoutUrl: url };
   }
 
+  // Cheap call that needs a valid key: used at startup so a wrong key is noticed at once,
+  // not after customers have paid and nothing gets confirmed.
+  async checkKey() {
+    const res = await this.fetch(`${this.cfg.chapa.apiBase}/banks`, { headers: this.headers(), signal: AbortSignal.timeout(15000) });
+    const json = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, message: typeof json.message === 'string' ? json.message : '' };
+  }
+
   async verify(txRef) {
     const res = await this.fetch(`${this.cfg.chapa.apiBase}/transaction/verify/${encodeURIComponent(txRef)}`, {
       headers: this.headers(), signal: AbortSignal.timeout(15000),

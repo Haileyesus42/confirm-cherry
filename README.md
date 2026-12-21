@@ -68,6 +68,17 @@ Problems are never silently accepted. They go to the owner's "Needs your attenti
 3. In the Chapa dashboard, set the webhook URL to `<PUBLIC_URL>/webhooks/chapa` and a secret hash; put the same secret in `CHAPA_WEBHOOK_SECRET`.
 4. `npm start`. The first run prints the owner PIN (or set `OWNER_PIN`).
 
+### Check your Chapa key and real timings (on your own computer)
+
+```bash
+CHAPA_SECRET_KEY=CHASECK_TEST-your-key npm run chapa-check
+```
+
+It checks that Chapa accepts the key, creates a 10 birr test checkout and prints the link. Open it on your phone and pay with Chapa's test details. It then reports how many seconds confirmation took and which fields Chapa returned. A live key is refused unless you add `--live-ok`.
+
+The server also checks the key at startup and prints a clear warning if Chapa rejects it.
+If your network needs an HTTPS proxy, run Node with `NODE_USE_ENV_PROXY=1` (Node's built-in fetch ignores `HTTPS_PROXY` otherwise).
+
 ### Set up SMS mode (personal Telebirr)
 
 1. Set `GATEWAY=none`, `TELEBIRR_MERCHANT_NUMBER`, a long random `SMS_DEVICE_TOKEN`, and `SMS_ALLOWED_SENDERS` to Telebirr's real SMS sender ID.
