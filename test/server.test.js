@@ -121,6 +121,22 @@ test('background poller confirms a payment with no webhook and no cashier action
   assert.equal(paid.payment.provider_ref, 'POLLREF');
 });
 
+test('SMS forwarder: real Telebirr layout pays the waiting order, using the time printed in the SMS', async (t) => {
+  const { app, call } = await start({ GATEWAY: 'none' });
+  t.after(() => app.close());
+  const order = (await call('cashier', '/api/orders', { method: 'POST', body: { items: [{ productId: 5, qty: 1 }], method: 'digital' } })).data.order; // 30 birr
+  const addis = new Date(Date.now() + 3 * 3600000);
+  const p = (n) => String(n).padStart(2, '0');
+  const stamp = `${p(addis.getUTCDate())}/${p(addis.getUTCMonth() + 1)}/${addis.getUTCFullYear()} ${p(addis.getUTCHours())}:${p(addis.getUTCMinutes())}:${p(addis.getUTCSeconds())}`;
+  const text = `Dear Customer \nYou have received ETB 30.00 from ABEBE KEBEDE(2519****0000)  on ${stamp}. Your transaction number is DLK0TEST09. Your current E-Money Account balance is ETB 1,234.56.\nThank you for using telebirr\nEthio telecom`;
+  const r = await call('x', '/api/sms', { method: 'POST', body: { from: '127', text, receivedAt: '2001-01-01T00:00:00Z' }, headers: { 'X-Device-Token': 'dev-token' } });
+  assert.equal(r.data.matchedOrder, order.no);
+  const paid = (await call('cashier', `/api/orders/${order.id}`)).data.order;
+  assert.equal(paid.payment.payer, 'ABEBE KEBEDE');
+  assert.equal(paid.payment.amount, 3000);
+  assert.ok(Math.abs(new Date(paid.payment.received_at) - Date.now()) < 5000, 'time taken from the SMS, not the bogus phone time');
+});
+
 test('SMS forwarder: device token required, wrong sender ignored, payment matched to waiting order', async (t) => {
   const { app, call } = await start({ GATEWAY: 'none' });
   t.after(() => app.close());

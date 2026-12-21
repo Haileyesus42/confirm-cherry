@@ -49,25 +49,55 @@ test('Chapa initialize errors are reported', async () => {
   await assert.rejects(g.initialize({ txRef: 'x', amount: 100, orderNo: '#1' }), /Invalid API Key/);
 });
 
-// NOTE: these sample messages are invented to test the parser. Replace them with real
-// Telebirr SMS samples (personal details removed) before relying on SMS matching.
-test('SMS parser: incoming payment is parsed, outgoing payment is ignored', () => {
-  const incoming = 'Dear Customer, you have received ETB 45.00 from Abebe Kebede (2519****1234) on 21/12/2026 10:42. Your transaction number is CLK7QW2E9R. Balance ETB 1,230.00';
-  const r = parseSms(incoming);
+// A real Telebirr "received" SMS, exact layout kept (line breaks, double space before "on"),
+// with names, phone digits, transaction number and amounts replaced.
+const REAL_RECEIVED = 'Dear Customer \nYou have received ETB 300.00 from ABEBE KEBEDE(2519****0000)  on 20/12/2026 16:13:52. Your transaction number is DLK0TEST01. Your current E-Money Account balance is ETB 1,234.56.\nThank you for using telebirr\nEthio telecom';
+
+test('SMS parser: real Telebirr received message', () => {
+  const r = parseSms(REAL_RECEIVED);
   assert.equal(r.ok, true);
-  assert.equal(r.amount, 4500);
-  assert.equal(r.txId, 'CLK7QW2E9R');
-  assert.equal(r.payer, 'Abebe Kebede');
-  const outgoing = 'You have paid ETB 45.00 to Selam Bakery. Your transaction number is CLK7QW2E9S.';
-  assert.equal(parseSms(outgoing).ok, false);
-  const am = 'ከአበበ ከበደ (2519****1234) 45.00 ብር ተቀብለዋል። የግብይት ቁጥር: CLK7QW2E9T';
-  const ra = parseSms(am);
-  assert.equal(ra.ok, true);
-  assert.equal(ra.amount, 4500);
-  assert.equal(ra.txId, 'CLK7QW2E9T');
+  assert.equal(r.amount, 30000, 'payment amount, not the balance');
+  assert.equal(r.txId, 'DLK0TEST01');
+  assert.equal(r.payer, 'ABEBE KEBEDE');
+  assert.equal(r.payerPhone, '2519****0000');
+  assert.equal(r.channel, 'telebirr');
+  assert.equal(r.sentAt, '2026-12-20T13:13:52.000Z', '16:13:52 Addis time = 13:13:52 UTC');
+});
+
+// Formats published in independent open-source Telebirr parsers (placeholders for personal data).
+test('SMS parser: bank-to-telebirr, glued words, credited wording', () => {
+  const bank = 'Dear Customer, You have received ETB 1,300.00 by transaction number 2610211327 from Commercial Bank of Ethiopia to your telebirr Account 09****1234 - ALMAZ T. Your current balance is ETB 1,389.83.';
+  const b = parseSms(bank);
+  assert.deepEqual([b.ok, b.amount, b.txId, b.payer, b.channel], [true, 130000, '2610211327', 'Commercial Bank of Ethiopia', 'bank-to-telebirr']);
+
+  const glued = 'You have received ETB 45.00 from Abebe(2519****9789) on 23/10/2026 17:22:20. Your transaction numberis DJN07Y99ZQ. Your current E-Money Account balance is ETB 603.83.';
+  const g = parseSms(glued);
+  assert.deepEqual([g.ok, g.amount, g.txId, g.payer], [true, 4500, 'DJN07Y99ZQ', 'Abebe']);
+
+  const credited = 'Your account has been credited with ETB 500.00 on 23/10/2026 17:22:20 from Abebe K. Your transaction number is DJN07Y99ZR.';
+  const c = parseSms(credited);
+  assert.deepEqual([c.ok, c.amount, c.txId], [true, 50000, 'DJN07Y99ZR']);
+});
+
+test('SMS parser: outgoing money, promos and messages without a transaction number are rejected', () => {
+  assert.equal(parseSms('Dear Customer, You have transferred ETB 45.00 to ABEBE KEBEDE (2519****0000) on 20/12/2026 16:13:52. Your transaction number is DLK0TEST02. Your current balance is ETB 100.00.').reason, 'outgoing');
+  assert.equal(parseSms('You have paid ETB 45.00 to Selam Bakery. Your transaction number is DLK0TEST03.').ok, false);
+  assert.equal(parseSms('Get 50% bonus on your next package! Dial *999#').ok, false);
+  assert.equal(parseSms('You have received ETB 45.00 from ABEBE. Your current balance is ETB 100.00.').reason, 'no_transaction_number');
+  // A message that only states a balance must not be read as money received
+  assert.equal(parseSms('Your current E-Money Account balance is ETB 1,234.56.').ok, false);
+});
+
+// No real Amharic sample yet: this one is constructed from words other Telebirr parsers look for.
+test('SMS parser: Amharic received message (constructed)', () => {
+  const r = parseSms('ከአበበ ከበደ (2519****1234) 45.00 ብር ተቀብለዋል። የግብይት መለያ ቁጥር፦ DLK0TEST04 ቀሪ ሂሳብ 1,230.00 ብር');
+  assert.deepEqual([r.ok, r.amount, r.txId], [true, 4500, 'DLK0TEST04']);
 });
 
 test('SMS sender allow-list', () => {
   assert.equal(senderAllowed('127', ['127']), true);
+  assert.equal(senderAllowed(' 127 ', ['127']), true);
   assert.equal(senderAllowed('+251911000000', ['127']), false);
+  assert.equal(senderAllowed('1270', ['127']), false);
+  assert.equal(senderAllowed('telebirr', ['127', 'telebirr']), true);
 });

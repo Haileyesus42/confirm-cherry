@@ -186,15 +186,25 @@ export function createApp(cfg, { fetchImpl = globalThis.fetch, logger = console,
     }
     const parsed = parseSms(text, patterns);
     if (!parsed.ok) {
-      ledger.log('sms_unparsed', { actor: 'sms', data: { text: String(text).slice(0, 300) } });
-      return json(res, 202, { accepted: false, reason: 'not_a_payment_or_unknown_format' });
+      // Outgoing payments and promos are normal; anything else that mentions money is logged so
+      // the owner (or a developer) can add the new wording.
+      if (parsed.reason !== 'outgoing' && parsed.reason !== 'not_a_payment') {
+        ledger.log('sms_unparsed', { actor: 'sms', data: { reason: parsed.reason, text: String(text).slice(0, 300) } });
+      }
+      return json(res, 202, { accepted: false, reason: parsed.reason });
     }
-    const receivedAt = body.receivedAt || body.received_at || body.timestamp;
-    const at = receivedAt && !Number.isNaN(new Date(isNaN(receivedAt) ? receivedAt : Number(receivedAt)).getTime())
-      ? new Date(isNaN(receivedAt) ? receivedAt : Number(receivedAt)) : ledger.now();
-    // Never accept a timestamp from the future or more than a day old.
-    const safeAt = (at > ledger.now() || ledger.now() - at > 86400000) ? ledger.now() : at;
-    const result = ledger.recordPayment({ source: 'sms', trust: 'sms', provider_ref: parsed.txId, amount: parsed.amount, payer: parsed.payer, channel: 'telebirr-sms', received_at: safeAt.toISOString(), raw: { text: String(text).slice(0, 500), pattern: parsed.pattern } });
+    // Time of payment: the time printed in the SMS, else the phone's receive time, else now.
+    // Never accept a time in the future or more than a day old.
+    const sane = (d) => d && !Number.isNaN(d.getTime()) && d <= new Date(ledger.now().getTime() + 120000) && ledger.now() - d < 86400000;
+    const rawAt = body.receivedAt || body.received_at || body.timestamp;
+    const phoneAt = rawAt ? new Date(/^\d+$/.test(String(rawAt)) ? Number(rawAt) : rawAt) : null;
+    const smsAt = parsed.sentAt ? new Date(parsed.sentAt) : null;
+    const at = sane(smsAt) ? smsAt : sane(phoneAt) ? phoneAt : ledger.now();
+    const result = ledger.recordPayment({
+      source: 'sms', trust: 'sms', provider_ref: parsed.txId, amount: parsed.amount,
+      payer: parsed.payer, channel: parsed.channel, received_at: new Date(Math.min(at.getTime(), ledger.now().getTime())).toISOString(),
+      raw: { text: String(text).slice(0, 500), pattern: parsed.pattern, payerPhone: parsed.payerPhone },
+    });
     json(res, 200, { accepted: true, duplicate: result.duplicate, matchedOrder: result.order?.no || null });
   });
 

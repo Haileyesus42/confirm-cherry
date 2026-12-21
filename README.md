@@ -71,7 +71,8 @@ Problems are never silently accepted. They go to the owner's "Needs your attenti
 
 1. Set `GATEWAY=none`, `TELEBIRR_MERCHANT_NUMBER`, a long random `SMS_DEVICE_TOKEN`, and `SMS_ALLOWED_SENDERS` to Telebirr's real SMS sender ID.
 2. On the owner's Android phone, install an SMS-forwarder app that can POST incoming messages to a URL. Point it at `<PUBLIC_URL>/api/sms` with header `X-Device-Token: <token>` and a JSON body like `{"from": "<sender>", "text": "<message>", "receivedAt": "<time>"}`.
-3. **Important:** the SMS wording in `src/sms.js` is a guess. Collect a few real Telebirr "you have received" messages (remove personal details) and put matching patterns in `data/sms-patterns.json` (same shape as `DEFAULT_PATTERNS`).
+3. The parser in `src/sms.js` is tested against a real Telebirr "You have received ETB … Your transaction number is …" message, plus the bank-to-Telebirr format. It reads the payment amount (never the balance), transaction number, payer, and the time printed in the SMS. Outgoing payments, promos and messages without a transaction number are ignored. If Telebirr changes its wording, unreadable money messages are logged as `sms_unparsed`, and you can add patterns in `data/sms-patterns.json` without changing code (format described in `src/sms.js`).
+4. Amharic-language Telebirr messages are supported on a best-effort basis only: no real Amharic sample has been tested yet.
 
 ## Daily report on Telegram
 
