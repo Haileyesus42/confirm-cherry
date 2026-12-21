@@ -1,0 +1,107 @@
+# Kiosk Pay
+
+Verified payments for kiosks, bakeries and small shops in Ethiopia. The cashier taps items, the customer pays, and the cashier's phone says **"Paid, 35 birr"** only when the payment is confirmed by the payment provider. Screenshots stop working as proof, and the daily audit happens automatically.
+
+- **Cashier screen** (`/cashier`): product buttons, QR code for each order, a live "Paid · Verified" screen with a chime, one-tap cash, cancel with a required reason, and "pay first, add items after".
+- **Owner screen** (`/owner`): today's money (verified digital vs. cash), a list of things that need attention, cash count at closing, top items, sales by cashier, and a daily report you can send to Telegram.
+- **Amharic and English**, switchable on every screen (Amharic is the default).
+- **Tamper-proof records**: the database itself refuses to delete or rewrite orders, payments and the audit log.
+
+> Status: working prototype. It has not been used with real money yet. See "Before real use" below.
+
+## Try it in 1 minute (no Chapa account needed)
+
+Needs Node.js 22.13 or newer.
+
+```bash
+npm install
+```
+
+```bash
+npm run demo
+```
+
+Open http://localhost:3000/cashier (PIN **1111** for Meron, **2222** for Dawit) and http://localhost:3000/owner (PIN **9999**). Demo mode keeps everything in memory and uses a pretend Chapa: press **"Demo: payment arrives"** on the waiting screen, or scan the QR code with a phone on the same network to see the test checkout page.
+
+To try a payment that arrives before any items are entered (personal Telebirr number):
+
+```bash
+curl -X POST localhost:3000/api/sms -H 'Content-Type: application/json' -H 'X-Device-Token: demo-device' -d '{"from":"127","text":"You have received ETB 35.00 from Abebe Kebede (2519****1234). Your transaction number is CLK7QW2E9R."}'
+```
+
+## How a payment is confirmed
+
+```
+Cashier taps items ──► server prices them from its own product list (never trusts the phone)
+        │
+        ▼
+Order created ──► Chapa "initialize" ──► QR code with the checkout link
+        │
+Customer scans, picks Telebirr / CBE Birr / card, enters PIN
+        │
+        ├─► Chapa webhook (signature checked) ─┐
+        ├─► cashier screen asks every 3 s ─────┼─► Chapa "verify" API says success,
+        └─► server asks every 2 s ─────────────┘   amount and currency match
+                                                      │
+                                                      ▼
+                                   order marked paid, cashier hears "Paid"
+```
+
+A webhook alone never marks anything paid: it only tells the server to ask Chapa's verify API. That protects against forged webhooks.
+
+Problems are never silently accepted. They go to the owner's "Needs your attention" list: underpaid, paid after the order was cancelled, paid twice, unknown reference, orders left unpaid, cancellations, untagged payments and cash drawer differences.
+
+## Two ways to take payments
+
+| | **Chapa merchant account** (`GATEWAY=chapa`) | **Personal Telebirr number** (`GATEWAY=none`) |
+|---|---|---|
+| Who | Registered businesses | Informal kiosks |
+| How it's confirmed | Chapa verify API, exact match by order reference | Telebirr SMS forwarded from the owner's Android phone, matched by amount and time |
+| Strength | Strong | Good (catches fake screenshots; weaker against forged SMS) |
+| Matching | Always exact | Oldest waiting order with the same amount in the last 10 minutes; otherwise "payment with no items" for the cashier to tag |
+
+### Set up Chapa
+
+1. Create a Chapa account and copy your **test** secret key (`CHASECK_TEST-...`).
+2. `cp .env.example .env` and set `GATEWAY=chapa`, `CHAPA_SECRET_KEY`, `PUBLIC_URL` (must be reachable from the internet over https).
+3. In the Chapa dashboard, set the webhook URL to `<PUBLIC_URL>/webhooks/chapa` and a secret hash; put the same secret in `CHAPA_WEBHOOK_SECRET`.
+4. `npm start`. The first run prints the owner PIN (or set `OWNER_PIN`).
+
+### Set up SMS mode (personal Telebirr)
+
+1. Set `GATEWAY=none`, `TELEBIRR_MERCHANT_NUMBER`, a long random `SMS_DEVICE_TOKEN`, and `SMS_ALLOWED_SENDERS` to Telebirr's real SMS sender ID.
+2. On the owner's Android phone, install an SMS-forwarder app that can POST incoming messages to a URL. Point it at `<PUBLIC_URL>/api/sms` with header `X-Device-Token: <token>` and a JSON body like `{"from": "<sender>", "text": "<message>", "receivedAt": "<time>"}`.
+3. **Important:** the SMS wording in `src/sms.js` is a guess. Collect a few real Telebirr "you have received" messages (remove personal details) and put matching patterns in `data/sms-patterns.json` (same shape as `DEFAULT_PATTERNS`).
+
+## Daily report on Telegram
+
+Create a bot with @BotFather, put the token in `TELEGRAM_BOT_TOKEN`, the owner's chat ID in `TELEGRAM_CHAT_ID`, and optionally `REPORT_SEND_AT=21:00` (Addis Ababa time) for an automatic report. The owner screen also has a "Send to Telegram" button.
+
+## Before real use
+
+- Test with Chapa's **test key** first, then a few small live payments (1–5 birr), and compare the timings you see.
+- Chapa field names were taken from Chapa's own open-source tools (chapa-cli, WooCommerce plugin) because their docs site couldn't be reached while building this. Payer name and payment channel are treated as optional. Check them against a real verify response.
+- Replace the sample SMS patterns with real Telebirr messages.
+- Have a native speaker review the Amharic text in `public/i18n.js`.
+- Run behind https (for example a reverse proxy), set `COOKIE_SECURE=1`, and back up `data/kiosk.db`.
+- Products are seeded from `DEFAULT_PRODUCTS` in `src/ledger.js`; there is no product editor yet.
+- Get legal advice on your setup. Taking payments for your own shop is different from holding money for others.
+
+## Development
+
+```bash
+npm test
+```
+
+No database server or build step: Node's built-in SQLite and plain JavaScript modules. The only dependency is `qrcode-generator` for drawing QR codes.
+
+```
+src/server.js        HTTP routes, auth, live updates (server-sent events), webhooks
+src/ledger.js        orders, payments, matching, exceptions, reports
+src/db.js            schema and the rules that make records tamper-proof
+src/payments.js      starts checkouts, confirms payments (webhook, polling, manual check)
+src/gateways/        Chapa and the pretend Chapa used in demo mode and tests
+src/sms.js           Telebirr SMS parser
+src/telegram.js      daily report
+public/              cashier and owner web apps (English/Amharic)
+```

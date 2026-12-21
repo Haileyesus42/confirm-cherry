@@ -1,0 +1,138 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/server.js';
+import { readConfig } from '../src/config.js';
+import { hmacHex } from '../src/gateways/chapa.js';
+
+const quiet = { error() {}, log() {} };
+
+async function start(env = {}, opts = {}) {
+  const cfg = readConfig({ DEMO: '1', GATEWAY: 'mock', DB_FILE: ':memory:', PORT: '0', MOCK_WEBHOOK_DELAY_MS: '20', POLL_MS: '200', SMS_DEVICE_TOKEN: 'dev-token', ...env });
+  const app = createApp(cfg, { logger: quiet, ...opts });
+  app.ledger.seed({ demo: true });
+  const port = await app.listen(0, '127.0.0.1');
+  const base = `http://127.0.0.1:${port}`;
+  const jar = {};
+  const call = async (who, path, { method = 'GET', body, headers = {} } = {}) => {
+    const res = await fetch(base + path, {
+      method,
+      headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(jar[who] ? { Cookie: jar[who] } : {}), ...headers },
+      body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+    });
+    const set = res.headers.get('set-cookie');
+    if (set) jar[who] = set.split(';')[0];
+    return { status: res.status, data: await res.json().catch(() => null) };
+  };
+  await call('cashier', '/api/login', { method: 'POST', body: { pin: '1111' } });
+  await call('owner', '/api/login', { method: 'POST', body: { pin: '9999' } });
+  return { app, base, call };
+}
+
+async function until(fn, ms = 3000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 50)); }
+  throw new Error('timed out');
+}
+
+test('mock gateway end to end: order -> checkout -> signed webhook -> verified -> paid', async (t) => {
+  const { app, call } = await start();
+  t.after(() => app.close());
+  const { status, data } = await call('cashier', '/api/orders', { method: 'POST', body: { items: [{ productId: 1, qty: 2 }, { productId: 3, qty: 1 }], method: 'digital' } });
+  assert.equal(status, 201);
+  assert.match(data.order.checkout_url, /\/mock-chapa\/checkout\//);
+  await call('cashier', `/api/demo/pay/${data.order.id}`, { method: 'POST', body: {} });
+  const paid = await until(async () => { const r = await call('cashier', `/api/orders/${data.order.id}`); return r.data.order.status === 'paid' && r.data.order; });
+  assert.equal(paid.payment.amount, 3500);
+  const s = await call('owner', '/api/summary');
+  assert.equal(s.data.summary.received, 3500);
+});
+
+test('auth: login required, owner-only routes, JSON required', async (t) => {
+  const { app, call } = await start();
+  t.after(() => app.close());
+  assert.equal((await call('nobody', '/api/products')).status, 401);
+  assert.equal((await call('cashier', '/api/summary')).status, 403);
+  assert.equal((await call('owner', '/api/summary')).status, 200);
+  assert.equal((await call('cashier', '/api/orders', { method: 'POST', body: 'items=1', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })).status, 415);
+  assert.equal((await call('x', '/api/login', { method: 'POST', body: { pin: '0000' } })).status, 401);
+});
+
+test('webhook with a bad signature is rejected and changes nothing', async (t) => {
+  const { app, call } = await start();
+  t.after(() => app.close());
+  const r = await call('x', '/webhooks/chapa', { method: 'POST', body: { tx_ref: 'anything' }, headers: { 'x-chapa-signature': 'deadbeef' } });
+  assert.equal(r.status, 401);
+});
+
+test('real Chapa mode: webhook triggers verify; backup check confirms when no webhook comes', async (t) => {
+  const tx = new Map();
+  const fetchImpl = async (url, opts = {}) => {
+    if (url.startsWith('https://api.chapa.co/v1/transaction/initialize')) {
+      const b = JSON.parse(opts.body);
+      tx.set(b.tx_ref, { status: 'pending', amount: b.amount, currency: 'ETB', tx_ref: b.tx_ref });
+      return new Response(JSON.stringify({ status: 'success', data: { checkout_url: `https://checkout.chapa.co/${b.tx_ref}` } }));
+    }
+    if (url.startsWith('https://api.chapa.co/v1/transaction/verify/')) {
+      const ref = decodeURIComponent(url.split('/').pop());
+      const d = tx.get(ref);
+      return d ? new Response(JSON.stringify({ status: 'success', data: d })) : new Response(JSON.stringify({ status: 'failed' }), { status: 404 });
+    }
+    return globalThis.fetch(url, opts); // test's own calls to the local server
+  };
+  const { app, call } = await start({ GATEWAY: 'chapa', CHAPA_SECRET_KEY: 'CHASECK_TEST-x', CHAPA_WEBHOOK_SECRET: 'whsec', POLL_MS: '100000' }, { fetchImpl });
+  t.after(() => app.close());
+
+  // 1) webhook path
+  const a = (await call('cashier', '/api/orders', { method: 'POST', body: { items: [{ productId: 2, qty: 1 }], method: 'digital' } })).data.order;
+  assert.match(a.checkout_url, /^https:\/\/checkout\.chapa\.co\//);
+  // A webhook arriving before the payment is really done must not mark it paid
+  const early = JSON.stringify({ event: 'charge.success', tx_ref: a.tx_ref });
+  await call('x', '/webhooks/chapa', { method: 'POST', body: early, headers: { 'x-chapa-signature': hmacHex('whsec', early) } });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal((await call('cashier', `/api/orders/${a.id}`)).data.order.status, 'awaiting');
+  Object.assign(tx.get(a.tx_ref), { status: 'success', reference: 'APREF1', first_name: 'Abebe' });
+  await call('x', '/webhooks/chapa', { method: 'POST', body: early, headers: { 'x-chapa-signature': hmacHex('whsec', early) } });
+  const paidA = await until(async () => { const o = (await call('cashier', `/api/orders/${a.id}`)).data.order; return o.status === 'paid' && o; });
+  assert.equal(paidA.payment.provider_ref, 'APREF1');
+
+  // 2) no webhook: the cashier screen's backup check confirms it
+  const b = (await call('cashier', '/api/orders', { method: 'POST', body: { items: [{ productId: 1, qty: 1 }], method: 'digital' } })).data.order;
+  Object.assign(tx.get(b.tx_ref), { status: 'success', reference: 'APREF2' });
+  const checked = await call('cashier', `/api/orders/${b.id}/check`, { method: 'POST', body: {} });
+  assert.equal(checked.data.order.status, 'paid');
+});
+
+test('background poller confirms a payment with no webhook and no cashier action', async (t) => {
+  const tx = new Map();
+  const fetchImpl = async (url, opts = {}) => {
+    if (url.endsWith('/transaction/initialize')) {
+      const b = JSON.parse(opts.body);
+      tx.set(b.tx_ref, { status: 'pending', amount: b.amount, currency: 'ETB', tx_ref: b.tx_ref });
+      return new Response(JSON.stringify({ status: 'success', data: { checkout_url: 'https://checkout.chapa.co/x' } }));
+    }
+    const d = tx.get(decodeURIComponent(url.split('/').pop()));
+    return new Response(JSON.stringify({ status: 'success', data: d }));
+  };
+  const { app, call } = await start({ GATEWAY: 'chapa', CHAPA_SECRET_KEY: 'k', POLL_MS: '200' }, { fetchImpl });
+  t.after(() => app.close());
+  const o = (await call('cashier', '/api/orders', { method: 'POST', body: { items: [{ productId: 4, qty: 1 }], method: 'digital' } })).data.order;
+  Object.assign(tx.get(o.tx_ref), { status: 'success', reference: 'POLLREF' });
+  const paid = await until(async () => { const r = (await call('cashier', `/api/orders/${o.id}`)).data.order; return r.status === 'paid' && r; });
+  assert.equal(paid.payment.provider_ref, 'POLLREF');
+});
+
+test('SMS forwarder: device token required, wrong sender ignored, payment matched to waiting order', async (t) => {
+  const { app, call } = await start({ GATEWAY: 'none' });
+  t.after(() => app.close());
+  const order = (await call('cashier', '/api/orders', { method: 'POST', body: { items: [{ productId: 1, qty: 2 }, { productId: 3, qty: 1 }], method: 'digital' } })).data.order;
+  assert.equal(order.checkout_url, null);
+  const text = 'You have received ETB 35.00 from Abebe Kebede (2519****1234). Your transaction number is CLK7QW2E9R.';
+  assert.equal((await call('x', '/api/sms', { method: 'POST', body: { from: '127', text } })).status, 401);
+  const wrong = await call('x', '/api/sms', { method: 'POST', body: { from: '+251900000000', text }, headers: { 'X-Device-Token': 'dev-token' } });
+  assert.equal(wrong.data.accepted, false);
+  const ok = await call('x', '/api/sms', { method: 'POST', body: { from: '127', text }, headers: { 'X-Device-Token': 'dev-token' } });
+  assert.equal(ok.data.accepted, true);
+  assert.equal(ok.data.matchedOrder, order.no);
+  const dup = await call('x', '/api/sms', { method: 'POST', body: { from: '127', text }, headers: { 'X-Device-Token': 'dev-token' } });
+  assert.equal(dup.data.duplicate, true);
+});
