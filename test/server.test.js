@@ -186,3 +186,33 @@ test('product editor API: owner only, prices in birr, cashiers notified live', a
   const reordered = await call('owner', '/api/products/order', { method: 'POST', body: { ids: [...all].reverse() } });
   assert.deepEqual(reordered.data.products.map((p) => p.id), [...all].reverse());
 });
+
+test('staff API: owner only; turning a cashier off logs them out and closes their live screen', async (t) => {
+  const { app, base, call } = await start();
+  t.after(() => app.close());
+  assert.equal((await call('cashier', '/api/staff')).status, 403);
+  const list = (await call('owner', '/api/staff')).data.staff;
+  const meron = list.find((s) => s.name === 'Meron');
+  assert.equal(list.some((s) => 'pin_hash' in s), false);
+
+  const ctrl = new AbortController();
+  t.after(() => ctrl.abort());
+  const stream = await fetch(base + '/api/stream', { headers: { Cookie: (await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"pin":"1111"}' })).headers.get('set-cookie').split(';')[0] }, signal: ctrl.signal });
+  const reader = stream.body.getReader();
+  const closed = (async () => { let buf = ''; for (;;) { const { value, done } = await reader.read(); if (done) return buf.includes('event: logout'); buf += new TextDecoder().decode(value); } })();
+
+  const off = await call('owner', `/api/staff/${meron.id}`, { method: 'POST', body: { active: false } });
+  assert.equal(off.status, 200);
+  assert.equal(await closed, true);
+  assert.equal((await call('cashier', '/api/products')).status, 401);
+
+  const added = await call('owner', '/api/staff', { method: 'POST', body: { name: 'Sara', role: 'cashier', pin: '4826' } });
+  assert.equal(added.status, 201);
+  assert.equal((await call('owner', '/api/staff', { method: 'POST', body: { name: 'Abel', role: 'cashier', pin: '4826' } })).data.error, 'pin_taken');
+  assert.equal((await call('owner', `/api/staff/${added.data.person.id}/pin`, { method: 'POST', body: { pin: '6048' } })).status, 200);
+  assert.equal((await call('sara', '/api/login', { method: 'POST', body: { pin: '6048' } })).status, 200);
+  // owner resetting their own PIN stays logged in
+  const me = list.find((s) => s.name === 'Owner');
+  assert.equal((await call('owner', `/api/staff/${me.id}/pin`, { method: 'POST', body: { pin: '8361' } })).status, 200);
+  assert.equal((await call('owner', '/api/summary')).status, 200);
+});

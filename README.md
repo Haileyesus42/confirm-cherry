@@ -4,6 +4,7 @@ Verified payments for kiosks, bakeries and small shops in Ethiopia. The cashier 
 
 - **Cashier screen** (`/cashier`): product buttons, QR code for each order, a live "Paid · Verified" screen with a chime, one-tap cash, cancel with a required reason, and "pay first, add items after".
 - **Products** (owner screen → Products tab): add items, change English/Amharic names and prices, reorder, hide or show. Cashier phones update instantly; past sales keep the price they were sold at, and every change is in the audit log.
+- **Staff** (owner screen → Staff tab): add cashiers or co-owners, each with their own PIN, so every sale shows who made it. Rename, change role, reset PIN, or turn someone off. Turning someone off (or resetting their PIN) logs them out at once, even a phone left open. Their past sales stay in the records. Easy PINs like 1111 or 1234 are refused, no two people can share a PIN, the owner can't lock themselves out, and there is always at least one owner. Turning someone back on needs a new PIN. Every change is in the audit log.
 - **Owner screen** (`/owner`): today's money (verified digital vs. cash), a list of things that need attention, cash count at closing, top items, sales by cashier, and a daily report you can send to Telegram.
 - **Amharic and English**, switchable on every screen (Amharic is the default).
 - **Tamper-proof records**: the database itself refuses to delete or rewrite orders, payments and the audit log.
@@ -95,6 +96,7 @@ Create a bot with @BotFather, put the token in `TELEGRAM_BOT_TOKEN`, the owner's
 - Test with Chapa's **test key** first, then a few small live payments (1–5 birr), and compare the timings you see.
 - Chapa field names were taken from Chapa's own open-source tools (chapa-cli, WooCommerce plugin) because their docs site couldn't be reached while building this. Payer name and payment channel are treated as optional. Check them against a real verify response.
 - Replace the sample SMS patterns with real Telebirr messages.
+- Change the first owner PIN (Staff tab → Reset PIN) and give each cashier their own.
 - Have a native speaker review the Amharic text in `public/i18n.js`.
 - Run behind https (for example a reverse proxy), set `COOKIE_SECURE=1`, and back up `data/kiosk.db`.
 - Get legal advice on your setup. Taking payments for your own shop is different from holding money for others.

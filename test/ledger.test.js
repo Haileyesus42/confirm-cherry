@@ -170,3 +170,47 @@ test('product editor: add, edit, hide, reorder; past orders keep their price', (
   const types = ledger.db.prepare("SELECT type FROM events WHERE type LIKE 'product%'").all().map((r) => r.type);
   assert.deepEqual(types, ['product_added', 'product_added', 'product_changed', 'product_changed', 'products_reordered']);
 });
+
+test('staff management: add, rules on PINs and names, last owner protected, audit log', () => {
+  const { ledger, meron, owner } = setup();
+  const code = (fn) => { try { fn(); return null; } catch (e) { return e.code; } };
+  assert.equal(code(() => ledger.createStaff(owner, { name: 'Sara', role: 'cashier', pin: '1234' })), 'weak_pin');
+  assert.equal(code(() => ledger.createStaff(owner, { name: 'Sara', role: 'cashier', pin: '7777' })), 'weak_pin');
+  assert.equal(code(() => ledger.createStaff(owner, { name: 'Sara', role: 'cashier', pin: '12' })), 'bad_pin');
+  assert.equal(code(() => ledger.createStaff(owner, { name: 'Sara', role: 'cashier', pin: '1111' })), 'weak_pin');
+  assert.equal(code(() => ledger.createStaff(owner, { name: 'meron', role: 'cashier', pin: '4826' })), 'duplicate_name');
+  assert.equal(code(() => ledger.createStaff(owner, { name: '  ', role: 'cashier', pin: '4826' })), 'bad_name');
+  assert.equal(code(() => ledger.createStaff(owner, { name: 'Sara', role: 'boss', pin: '4826' })), 'bad_role');
+  const sara = ledger.createStaff(owner, { name: '  Sara  ', role: 'cashier', pin: '4826' });
+  assert.equal(sara.name, 'Sara');
+  assert.equal(code(() => ledger.createStaff(owner, { name: 'Abel', role: 'cashier', pin: '4826' })), 'pin_taken');
+  assert.equal(ledger.login('4826').staff.name, 'Sara');
+
+  // owner can't lock themselves out; the last owner can't be removed
+  assert.equal(code(() => ledger.updateStaff(owner, owner.id, { active: false })), 'self_lockout');
+  assert.equal(code(() => ledger.updateStaff(owner, owner.id, { role: 'cashier' })), 'self_lockout');
+  const co = ledger.createStaff(owner, { name: 'Co', role: 'owner', pin: '5937' });
+  ledger.updateStaff(owner, co.id, { role: 'cashier' });
+  assert.equal(code(() => ledger.updateStaff({ id: co.id, name: 'Co' }, owner.id, { role: 'cashier' })), 'last_owner');
+
+  // disabling logs out and keeps history; re-enabling needs a new PIN
+  const { token } = ledger.login('1111');
+  assert.ok(ledger.staffForToken(token));
+  ledger.updateStaff(owner, meron.id, { active: false });
+  assert.equal(ledger.staffForToken(token), null);
+  assert.equal(ledger.login('1111'), null);
+  assert.equal(ledger.listStaff().find((s) => s.id === meron.id).active, false);
+  assert.equal(code(() => ledger.updateStaff(owner, meron.id, { active: true })), 'pin_required');
+  ledger.updateStaff(owner, meron.id, { active: true, pin: '3816' });
+  assert.equal(ledger.login('3816').staff.id, meron.id);
+
+  // PIN reset logs that person out
+  const s2 = ledger.login('4826').token;
+  ledger.setPin(owner, sara.id, '6048');
+  assert.equal(ledger.staffForToken(s2), null);
+  assert.equal(ledger.login('6048').staff.id, sara.id);
+  assert.ok(ledger.listStaff().find((s) => s.id === sara.id).lastLogin);
+
+  const types = ledger.db.prepare("SELECT type, actor FROM events WHERE type IN ('staff_added','staff_changed','pin_changed') AND actor = 'Owner'").all().map((e) => e.type);
+  assert.ok(types.includes('staff_added') && types.includes('staff_changed') && types.includes('pin_changed'));
+});

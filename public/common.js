@@ -43,6 +43,10 @@ export async function api(path, { method = 'GET', body } = {}) {
     credentials: 'same-origin',
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && path !== '/api/login' && path !== '/api/me') {
+    // Logged out elsewhere (PIN reset, account disabled): go back to the PIN screen.
+    location.reload();
+  }
   if (!res.ok) {
     const err = new Error(data.message || `Error ${res.status}`);
     err.status = res.status;
@@ -116,6 +120,7 @@ export function live(onChange, onStatus) {
   const connect = () => {
     es = new EventSource('/api/stream');
     es.addEventListener('open', () => onStatus?.(true));
+    es.addEventListener('logout', () => { es.close(); location.reload(); });
     es.addEventListener('change', (e) => { try { onChange(JSON.parse(e.data)); } catch { /* ignore */ } });
     es.addEventListener('error', () => { onStatus?.(false); });
   };

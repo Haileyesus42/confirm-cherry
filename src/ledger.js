@@ -82,7 +82,7 @@ export class Ledger extends EventEmitter {
     const now = this.now();
     const expires = new Date(now.getTime() + SESSION_DAYS * 86400000);
     this.q('INSERT INTO sessions (token, staff_id, created_at, expires_at) VALUES (?,?,?,?)').run(token, staff.id, nowIso(now), nowIso(expires));
-    this.log('login', { actor: staff.name });
+    this.log('login', { actor: staff.name, data: { staffId: staff.id } });
     return { token, staff: publicStaff(staff) };
   }
 
@@ -95,6 +95,93 @@ export class Ledger extends EventEmitter {
 
   logout(token) {
     this.q('DELETE FROM sessions WHERE token = ?').run(token);
+  }
+
+  // ---------- staff management (owner) ----------
+  listStaff() {
+    const lastLogin = this.q("SELECT MAX(at) AS at FROM events WHERE type = 'login' AND json_extract(data, '$.staffId') = ?");
+    return this.q('SELECT id, name, role, active FROM staff ORDER BY active DESC, role DESC, name').all()
+      .map((s) => ({ ...plain(s), active: !!s.active, lastLogin: lastLogin.get(s.id)?.at || null }));
+  }
+
+  checkNewPin(pin, exceptId = null) {
+    const p = String(pin ?? '');
+    if (!/^\d{4,8}$/.test(p)) throw new HttpError(400, 'bad_pin', 'PIN must be 4 to 8 digits');
+    if (/^(\d)\1+$/.test(p) || '0123456789'.includes(p) || '9876543210'.includes(p)) {
+      throw new HttpError(400, 'weak_pin', 'PIN is too easy to guess (like 1111 or 1234). Choose another.');
+    }
+    for (const s of this.q('SELECT id, pin_hash FROM staff WHERE active = 1').all()) {
+      if (s.id !== exceptId && checkPin(p, s.pin_hash)) throw new HttpError(409, 'pin_taken', 'Someone else already uses this PIN. Choose another.');
+    }
+    return p;
+  }
+
+  cleanName(name) {
+    const n = String(name ?? '').trim().replace(/\s+/g, ' ');
+    if (!n || n.length > 30) throw new HttpError(400, 'bad_name', 'Name is required (up to 30 characters)');
+    return n;
+  }
+
+  createStaff(owner, { name, role, pin }) {
+    const n = this.cleanName(name);
+    if (!['cashier', 'owner'].includes(role)) throw new HttpError(400, 'bad_role', 'Role must be cashier or owner');
+    if (this.q('SELECT id FROM staff WHERE active = 1 AND lower(name) = lower(?)').get(n)) throw new HttpError(409, 'duplicate_name', `"${n}" already exists`);
+    const p = this.checkNewPin(pin);
+    const r = this.q('INSERT INTO staff (name, role, pin_hash) VALUES (?,?,?)').run(n, role, hashPin(p));
+    const id = Number(r.lastInsertRowid);
+    this.log('staff_added', { actor: owner.name, data: { id, name: n, role } });
+    this.notify('staff_changed', {});
+    return this.listStaff().find((s) => s.id === id);
+  }
+
+  updateStaff(owner, id, { name, role, active, pin }) {
+    const s = this.q('SELECT * FROM staff WHERE id = ?').get(Number(id));
+    if (!s) throw new HttpError(404, 'not_found', 'Person not found');
+    const next = {
+      name: name === undefined ? s.name : this.cleanName(name),
+      role: role === undefined ? s.role : role,
+      active: active === undefined ? !!s.active : !!active,
+    };
+    if (!['cashier', 'owner'].includes(next.role)) throw new HttpError(400, 'bad_role', 'Role must be cashier or owner');
+    if (s.id === owner.id && (!next.active || next.role !== 'owner')) throw new HttpError(409, 'self_lockout', 'You cannot disable yourself or remove your own owner role');
+    const otherOwners = this.q("SELECT COUNT(*) n FROM staff WHERE role = 'owner' AND active = 1 AND id <> ?").get(s.id).n;
+    if (s.role === 'owner' && s.active && (!next.active || next.role !== 'owner') && otherOwners === 0) {
+      throw new HttpError(409, 'last_owner', 'There must always be at least one active owner');
+    }
+    if (next.active && this.q('SELECT id FROM staff WHERE active = 1 AND lower(name) = lower(?) AND id <> ?').get(next.name, s.id)) {
+      throw new HttpError(409, 'duplicate_name', `"${next.name}" already exists`);
+    }
+    let pinHash = s.pin_hash;
+    if (next.active && !s.active) {
+      // Re-enabling needs a fresh PIN: their old one may have been given to someone else meanwhile.
+      if (pin === undefined) throw new HttpError(400, 'pin_required', 'Set a new PIN to turn this person back on');
+      pinHash = hashPin(this.checkNewPin(pin, s.id));
+    }
+    this.q('UPDATE staff SET name = ?, role = ?, active = ?, pin_hash = ? WHERE id = ?').run(next.name, next.role, next.active ? 1 : 0, pinHash, s.id);
+    // Anyone disabled or whose role changed is logged out everywhere.
+    if (!next.active || next.role !== s.role) this.q('DELETE FROM sessions WHERE staff_id = ?').run(s.id);
+    const changes = {};
+    for (const k of ['name', 'role', 'active']) {
+      const before = k === 'active' ? !!s.active : s[k];
+      if (before !== next[k]) changes[k] = [before, next[k]];
+    }
+    if (Object.keys(changes).length) {
+      this.log('staff_changed', { actor: owner.name, data: { id: s.id, changes } });
+      this.notify('staff_changed', {});
+    }
+    return this.listStaff().find((x) => x.id === s.id);
+  }
+
+  setPin(owner, id, pin, currentToken = null) {
+    const s = this.q('SELECT * FROM staff WHERE id = ?').get(Number(id));
+    if (!s) throw new HttpError(404, 'not_found', 'Person not found');
+    const p = this.checkNewPin(pin, s.id);
+    this.q('UPDATE staff SET pin_hash = ? WHERE id = ?').run(hashPin(p), s.id);
+    // Log them out everywhere (but keep the owner's own current session when changing their own PIN).
+    this.q('DELETE FROM sessions WHERE staff_id = ? AND token IS NOT ?').run(s.id, s.id === owner.id ? currentToken : null);
+    this.log('pin_changed', { actor: owner.name, data: { id: s.id, name: s.name } });
+    this.notify('staff_changed', {});
+    return { ok: true };
   }
 
   // ---------- catalogue ----------

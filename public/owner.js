@@ -2,7 +2,7 @@ import { t, getLang, setLang } from './i18n.js';
 import { h, api, money, birr, session, live, toast, itemsText, statusText, langButton, hhmm, addisToday } from './common.js';
 
 const root = document.getElementById('app');
-const S = { me: null, day: addisToday(), summary: null, recent: [], report: '', telegram: false, connected: false, timer: null, tab: 'today', products: [] };
+const S = { me: null, day: addisToday(), summary: null, recent: [], report: '', telegram: false, connected: false, timer: null, tab: 'today', products: [], staff: [] };
 
 setLang(getLang());
 start();
@@ -24,8 +24,8 @@ function scheduleRefresh() {
 
 async function refresh() {
   try {
-    const [s, r, p] = await Promise.all([api(`/api/summary?day=${S.day}`), api(`/api/report?day=${S.day}&lang=${getLang()}`), api('/api/products/all')]);
-    S.summary = s.summary; S.recent = s.recent; S.report = r.text; S.telegram = r.telegram; S.products = p.products;
+    const [s, r, p, st] = await Promise.all([api(`/api/summary?day=${S.day}`), api(`/api/report?day=${S.day}&lang=${getLang()}`), api('/api/products/all'), api('/api/staff')]);
+    S.summary = s.summary; S.recent = s.recent; S.report = r.text; S.telegram = r.telegram; S.products = p.products; S.staff = st.staff;
   } catch (e) { toast(e.message); }
   render();
 }
@@ -94,11 +94,11 @@ function render() {
     } }, T.sendTelegram) : h('div', { class: 'muted small' }, T.telegramOff));
 
   const tabs = h('div', { class: 'tabs', role: 'tablist' },
-    ...[['today', T.tabToday], ['products', T.tabProducts]].map(([id, label]) => h('button', {
+    ...[['today', T.tabToday], ['products', T.tabProducts], ['staff', T.tabStaff]].map(([id, label]) => h('button', {
       type: 'button', role: 'tab', 'aria-selected': S.tab === id ? 'true' : 'false', class: S.tab === id ? 'tab on' : 'tab',
       onclick: () => { S.tab = id; render(); },
     }, label)));
-  const body = S.tab === 'products' ? productsView() : [hero, issues, cash, top, cashiers, recent, report];
+  const body = S.tab === 'products' ? productsView() : S.tab === 'staff' ? staffView() : [hero, issues, cash, top, cashiers, recent, report];
   root.replaceChildren(h('div', { class: 'wrap wide' }, header, tabs, ...body,
     h('button', { class: 'link', type: 'button', onclick: async () => { await api('/api/logout', { method: 'POST', body: {} }); location.reload(); } }, T.logout)));
 }
@@ -170,6 +170,107 @@ function productDialog(p) {
   dlg.addEventListener('close', () => dlg.remove());
   dlg.showModal();
   en.input.focus();
+}
+
+// ---------- staff ----------
+const errText = (e) => t().errors[e.code] || e.message;
+
+function lastLoginText(at) {
+  const T = t();
+  if (!at) return T.never;
+  const day = new Date(Date.parse(at) + 3 * 3600e3).toISOString().slice(0, 10);
+  return `${T.lastLogin}: ${day === addisToday() ? T.today : day} ${hhmm(at)}`;
+}
+
+function staffView() {
+  const T = t();
+  const toggle = async (p) => {
+    if (!p.active) return pinDialog(p, { enabling: true });
+    if (!confirm(T.confirmDisable(p.name))) return;
+    try { await api(`/api/staff/${p.id}`, { method: 'POST', body: { active: false } }); await refresh(); } catch (e) { toast(errText(e)); }
+  };
+  return [
+    h('section', { class: 'card' },
+      h('div', { class: 'row' }, h('h2', {}, T.tabStaff), h('button', { class: 'btn small primary', type: 'button', onclick: () => staffDialog(null) }, `+ ${T.addPerson}`)),
+      h('div', { class: 'muted small' }, T.staffHint),
+      ...S.staff.map((p) => {
+        const me = p.id === S.me.staff.id;
+        return h('div', { class: p.active ? 'prod-row sep' : 'prod-row sep off' },
+          h('div', { class: 'body' },
+            h('span', {}, h('span', { class: 't' }, p.name), p.role === 'owner' ? h('span', { class: 'role-tag' }, T.roleOwnerShort) : null),
+            h('span', { class: 'muted small' }, [p.role === 'owner' ? null : T.roleCashierShort, me ? T.you : null, p.active ? lastLoginText(p.lastLogin) : T.offLabel].filter(Boolean).join(' · '))),
+          h('div', { class: 'prod-actions' },
+            p.active ? h('button', { class: 'btn small', type: 'button', onclick: () => staffDialog(p) }, T.edit) : null,
+            p.active ? h('button', { class: 'btn small', type: 'button', onclick: () => pinDialog(p) }, T.resetPin) : null,
+            me ? null : h('button', { class: 'btn small', type: 'button', onclick: () => toggle(p) }, p.active ? T.disable : T.enable)));
+      })),
+  ];
+}
+
+function pinFields() {
+  const T = t();
+  const mk = (label) => {
+    const input = h('input', { type: 'password', inputmode: 'numeric', autocomplete: 'new-password', maxlength: '8', pattern: '[0-9]{4,8}', required: true });
+    return { input, el: h('label', { class: 'form-field' }, h('span', {}, label), input) };
+  };
+  const a = mk(T.newPin), b = mk(T.confirmPin);
+  return { els: [a.el, b.el], value: () => a.input.value, check: () => (a.input.value === b.input.value ? null : T.pinsDiffer), focus: () => a.input.focus() };
+}
+
+function dialog(title, fields, onSave) {
+  const T = t();
+  const err = h('div', { class: 'err', role: 'alert' });
+  const dlg = h('dialog', { 'aria-label': title },
+    h('form', { onsubmit: async (ev) => {
+      ev.preventDefault();
+      try { await onSave(); dlg.close(); } catch (e) { err.textContent = e.local || errText(e); }
+    } },
+      h('h2', { style: 'margin:0 0 6px;font-size:18px' }, title), ...fields, err,
+      h('div', { class: 'actions' },
+        h('button', { type: 'button', class: 'btn grow', onclick: () => dlg.close() }, T.back),
+        h('button', { type: 'submit', class: 'btn grow primary' }, T.save))));
+  document.body.append(dlg);
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.showModal();
+  return dlg;
+}
+
+function staffDialog(p) {
+  const T = t();
+  const name = h('input', { type: 'text', maxlength: '30', required: true, autocomplete: 'off', value: p?.name || '' });
+  const role = h('select', {},
+    h('option', { value: 'cashier' }, T.roleCashier),
+    h('option', { value: 'owner' }, T.roleOwner));
+  role.value = p?.role || 'cashier';
+  if (p && p.id === S.me.staff.id) role.disabled = true;
+  const pins = p ? null : pinFields();
+  const fields = [
+    h('label', { class: 'form-field' }, h('span', {}, T.name), name),
+    h('label', { class: 'form-field' }, h('span', {}, T.role), role),
+    ...(pins ? pins.els : []),
+  ];
+  dialog(p ? T.editPerson : T.addPerson, fields, async () => {
+    if (pins) { const bad = pins.check(); if (bad) throw Object.assign(new Error(bad), { local: bad }); }
+    const body = p ? { name: name.value, ...(role.disabled ? {} : { role: role.value }) } : { name: name.value, role: role.value, pin: pins.value() };
+    await api(p ? `/api/staff/${p.id}` : '/api/staff', { method: 'POST', body });
+    await refresh();
+    toast(T.saved);
+  });
+  name.focus();
+}
+
+function pinDialog(p, { enabling = false } = {}) {
+  const T = t();
+  const pins = pinFields();
+  const fields = [h('div', { class: 'muted small', style: 'margin-bottom:8px' }, enabling ? T.enableNeedsPin(p.name) : p.name), ...pins.els];
+  dialog(enabling ? T.enable : T.resetPin, fields, async () => {
+    const bad = pins.check(); if (bad) throw Object.assign(new Error(bad), { local: bad });
+    if (enabling) await api(`/api/staff/${p.id}`, { method: 'POST', body: { active: true, pin: pins.value() } });
+    else await api(`/api/staff/${p.id}/pin`, { method: 'POST', body: { pin: pins.value() } });
+    await refresh();
+    toast(enabling ? T.saved : T.pinResetDone(p.name));
+  });
+  pins.focus();
 }
 
 function issueRow(i) {

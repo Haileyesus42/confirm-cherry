@@ -25,12 +25,16 @@ export function createApp(cfg, { fetchImpl = globalThis.fetch, logger = console,
     : cfg.gateway === 'mock' ? new MockGateway(cfg, { localUrl }) : null;
   const payments = new PaymentService(ledger, gateway, cfg, { logger });
   const patterns = smsPatterns || loadPatterns();
-  const clients = new Set();
+  const clients = new Map(); // live screen -> session token
   const loginAttempts = new Map();
 
   ledger.on('change', (evt) => {
     const data = `event: change\ndata: ${JSON.stringify(slimEvent(evt))}\n\n`;
-    for (const c of clients) c.write(data);
+    for (const [c, token] of clients) {
+      // Someone disabled, or whose PIN/role changed, stops receiving live data at once.
+      if (evt.type === 'staff_changed' && !ledger.staffForToken(token)) { c.write('event: logout\ndata: {}\n\n'); c.end(); clients.delete(c); continue; }
+      c.write(data);
+    }
   });
 
   const routes = [];
@@ -115,6 +119,20 @@ export function createApp(cfg, { fetchImpl = globalThis.fetch, logger = console,
   // ---------- owner ----------
   route('GET', '/api/summary', (req, res, { url }) => json(res, 200, { summary: ledger.summary(dayParam(url)), recent: ledger.recentOrders(dayParam(url), 15) }), { auth: 'owner' });
   route('GET', '/api/report', (req, res, { url }) => json(res, 200, { text: ledger.reportText(dayParam(url), url.searchParams.get('lang') === 'am' ? 'am' : 'en'), telegram: !!(cfg.telegram.botToken && cfg.telegram.chatId) }), { auth: 'owner' });
+  // ---------- staff (owner) ----------
+  route('GET', '/api/staff', (req, res) => json(res, 200, { staff: ledger.listStaff() }), { auth: 'owner' });
+  route('POST', '/api/staff', async (req, res, { staff }) => {
+    const b = await readJson(req);
+    json(res, 201, { person: ledger.createStaff(staff, { name: b.name, role: b.role, pin: b.pin }) });
+  }, { auth: 'owner' });
+  route('POST', '/api/staff/:id', async (req, res, { staff, params }) => {
+    const b = await readJson(req);
+    json(res, 200, { person: ledger.updateStaff(staff, params.id, { name: b.name, role: b.role, active: b.active, pin: b.pin }) });
+  }, { auth: 'owner' });
+  route('POST', '/api/staff/:id/pin', async (req, res, { staff, params }) => {
+    const b = await readJson(req);
+    json(res, 200, ledger.setPin(staff, params.id, b.pin, cookies(req).sid));
+  }, { auth: 'owner' });
   route('POST', '/api/report/send', async (req, res, { staff }) => {
     const body = await readJson(req);
     const day = /^\d{4}-\d{2}-\d{2}$/.test(body.day || '') ? body.day : ledger.today();
@@ -144,7 +162,7 @@ export function createApp(cfg, { fetchImpl = globalThis.fetch, logger = console,
   route('GET', '/api/stream', (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write('retry: 2000\n\n');
-    clients.add(res);
+    clients.set(res, cookies(req).sid);
     const ping = setInterval(() => res.write(': ping\n\n'), 25000);
     req.on('close', () => { clearInterval(ping); clients.delete(res); });
   }, { auth: 'any', keepOpen: true });
@@ -274,7 +292,7 @@ export function createApp(cfg, { fetchImpl = globalThis.fetch, logger = console,
     },
     close() {
       payments.stop();
-      for (const c of clients) c.end();
+      for (const c of clients.keys()) c.end();
       return new Promise((resolve) => server.close(() => { db.close(); resolve(); }));
     },
   };
