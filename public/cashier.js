@@ -157,11 +157,18 @@ function next() {
   render();
 }
 
+async function logout() {
+  if (S.cart.size && !confirm(t().logoutConfirm)) return;
+  try { await api('/api/logout', { method: 'POST', body: {} }); } catch { /* already logged out */ }
+  location.reload();
+}
+
 // ---------- views ----------
 function render() {
   const T = t();
   const header = h('div', { class: 'top' },
-    h('div', {}, h('h1', {}, S.me.config.business), h('div', { class: 'sub' }, `${S.me.staff.name}`)),
+    h('div', {}, h('h1', {}, S.me.config.business), h('div', { class: 'sub' }, `${S.me.staff.name}`,
+      S.stage === 'build' && !S.tagging ? [' · ', h('button', { class: 'link inline', type: 'button', onclick: logout }, T.logout)] : null)),
     h('div', { style: 'display:flex;gap:8px;align-items:center' },
       h('span', { class: S.connected ? 'pill' : 'pill off', role: 'status' }, h('span', { class: 'dot' }), S.connected ? T.listening : T.offline),
       langButton(render)));

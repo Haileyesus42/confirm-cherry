@@ -1,7 +1,7 @@
 // English and Amharic text. Amharic wording should be reviewed by a native speaker before real use.
 export const TEXT = {
   en: {
-    birr: 'birr', enterPin: 'Enter your PIN', wrongPin: 'Wrong PIN', logout: 'Log out', langBtn: 'አማርኛ',
+    birr: 'birr', enterPin: 'Enter your PIN', wrongPin: 'Wrong PIN', logout: 'Log out', logoutConfirm: 'Log out? The items on this order will be cleared.', langBtn: 'አማርኛ',
     listening: 'Listening for payments', offline: 'Reconnecting…', counter: 'Counter',
     order: 'Order', clear: 'Clear', emptyCart: 'Tap items to start an order. Payments that arrive first are logged and can be tagged later.',
     earlier: 'Earlier today', total: 'Total', cash: 'Cash', showQr: 'Show QR to pay',
@@ -54,7 +54,7 @@ export const TEXT = {
     },
   },
   am: {
-    birr: 'ብር', enterPin: 'ፒንዎን ያስገቡ', wrongPin: 'የተሳሳተ ፒን', logout: 'ውጣ', langBtn: 'English',
+    birr: 'ብር', enterPin: 'ፒንዎን ያስገቡ', wrongPin: 'የተሳሳተ ፒን', logout: 'ውጣ', logoutConfirm: 'ልውጣ? በዚህ ትዕዛዝ ላይ ያሉት ዕቃዎች ይጠፋሉ።', langBtn: 'English',
     listening: 'ክፍያ በመጠባበቅ ላይ', offline: 'እንደገና በመገናኘት ላይ…', counter: 'ካውንተር',
     order: 'ትዕዛዝ', clear: 'አጽዳ', emptyCart: 'ትዕዛዝ ለመጀመር ዕቃዎችን ይንኩ። ቀድመው የሚመጡ ክፍያዎችም ይመዘገባሉ፤ ዕቃዎቹን በኋላ ማያያዝ ይቻላል።',
     earlier: 'የዛሬ ቀደምት ትዕዛዞች', total: 'ጠቅላላ', cash: 'ጥሬ ገንዘብ', showQr: 'ለክፍያ QR አሳይ',
