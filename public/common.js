@@ -181,3 +181,6 @@ export function statusText(o) {
   if (o.method === 'cash') return { text: T.statusCash, cls: 'cash' };
   return { text: T.statusDigital, cls: 'ok' };
 }
+
+// Let the phone install this as an app (home-screen icon, full screen).
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

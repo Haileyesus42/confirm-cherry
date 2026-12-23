@@ -31,6 +31,33 @@ To try a payment that arrives before any items are entered (personal Telebirr nu
 curl -X POST localhost:3000/api/sms -H 'Content-Type: application/json' -H 'X-Device-Token: demo-device' -d '{"from":"127","text":"You have received ETB 35.00 from Abebe Kebede (2519****1234). Your transaction number is CLK7QW2E9R."}'
 ```
 
+## Install on your phone
+
+The cashier and owner screens install like apps, with their own icon, full screen and no browser bar. A phone needs a running Kiosk Pay server to talk to. There are two ways to do this:
+
+### A. Everything on one Android phone (simplest to try)
+
+1. Install **Termux** from F-Droid (https://f-droid.org/packages/com.termux/) or from its GitHub releases. The old Play Store version is out of date.
+2. Open Termux and run these one at a time:
+   ```bash
+   pkg update && pkg upgrade -y
+   pkg install -y nodejs-lts git
+   git clone https://github.com/Haileyesus42/confirm-cherry.git
+   cd confirm-cherry
+   npm install
+   termux-wake-lock
+   npm run demo
+   ```
+   `termux-wake-lock` stops Android from putting the server to sleep. `npm run demo` uses practice data that is wiped when it stops. For real use, run `npm start`, which saves to `data/kiosk.db` and prints your owner PIN the first time.
+3. Leave Termux running. Open **Chrome** and go to `http://localhost:3000/cashier`.
+4. Tap **⋮ → Install app** (or **Add to Home screen**). Do the same for `http://localhost:3000/owner` to get a separate Owner icon.
+
+Next time, open Termux, run `cd confirm-cherry && npm start`, then tap the icon. To get updates, run `git pull` in that folder.
+
+### B. Server on a computer at the shop, phones on the same Wi-Fi
+
+Run `npm start` on the computer. It prints an address like `http://192.168.1.20:3000/cashier`. Open that on each phone and choose **Add to Home screen** (Android: Chrome ⋮ menu; iPhone: Safari Share button). Over plain `http` on Wi-Fi, the icon opens in the browser rather than full screen, and the keep-screen-on feature doesn't work. A full install needs `https`, so for real use put the server online with https.
+
 ## How a payment is confirmed
 
 ```

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadDotEnv, readConfig } from './config.js';
@@ -372,6 +373,13 @@ async function readJson(req) {
   try { return JSON.parse(raw); } catch { throw new HttpError(400, 'bad_json', 'Invalid JSON'); }
 }
 
+function lanAddresses() {
+  // On some Android phones (Termux) reading network interfaces is not allowed; just skip it.
+  try {
+    return Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
+  } catch { return []; }
+}
+
 // ---------- run directly ----------
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   loadDotEnv();
@@ -383,6 +391,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`\nKiosk Pay running on http://localhost:${port}  (gateway: ${cfg.gateway}${cfg.demo ? ', DEMO data in memory' : ''})`);
     console.log(`  Cashier: http://localhost:${port}/cashier`);
     console.log(`  Owner:   http://localhost:${port}/owner`);
+    for (const ip of lanAddresses()) console.log(`  Other phones on the same Wi-Fi: http://${ip}:${port}/cashier`);
     for (const s of created) console.log(`  Created ${s.role} "${s.name}" with PIN ${s.pin}${s.generated ? '  <- write this down' : ''}`);
     if (cfg.gateway === 'chapa') {
       console.log(`  Set your Chapa webhook URL to ${cfg.publicUrl}/webhooks/chapa`);
